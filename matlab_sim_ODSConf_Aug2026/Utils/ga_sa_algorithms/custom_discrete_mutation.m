@@ -6,6 +6,7 @@ function expectation = custom_discrete_mutation(parents, options, nvars, Fitness
     mutationRate = m_prob; % Probability of a gene mutating
     expectation = thisPopulation(parents, :); % Start with parent copies
     
+	% expectation (npopulation x nvars) = (npopulation x ntiles)
     for i = 1:length(parents)
         for j = 1:nvars
             if rand < mutationRate
