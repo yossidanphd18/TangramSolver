@@ -6,15 +6,9 @@ close all
 %-----------------------------------------------------
 % Brief
 %-----------------------------------------------------
-%
-% Script goal- analyse (fine-tuning) FT results only for shape35 : 
-% shape35 found to be a challenging puzzle (to all methods).
-% Here we repeat the MISOCP method separately, 3 runs with different seeds.
-%
-% Compar 2 setups for MISOCP: 
-%
-% (a) MISOCP with 60 mins budget.
-% (b) MISOCP with 30 mins budget + MIPGap=0.4.
+% Script goal- analyse fine-tuning (FT) results of the 50 puzzles benchmark 
+% results from ODS2026 revision1 : single-run, non-recorded seed.
+% Compare the 3 methods : MISOCP vs GA and SA. 
 
 %-----------------------------------------------------
 % Perapare paths and seeds
@@ -28,35 +22,35 @@ rng(my_seed);
 origFolder = cd(fileparts(mfilename('fullpath')));
 cleanupObj = onCleanup(@() cd(origFolder));
 
+% addpath(genpath('C:/gurobi1203/win64/matlab/'));
 addpath(genpath('../Utils'));
 addpath(genpath('../GuiApp'));
 addpath(genpath('../Perf'));
-% addpath(genpath('C:/gurobi1203/win64/matlab/'));
-
-enable_seed_column = 1;
-MY_SEEDS = [1841, 5440, 1518];
 
 pause(2);
 
 %-----------------------------------------------------
 % Select results folders
 %-----------------------------------------------------
-% Analyse FT results of shape35 : 3 runs with different seeds.
-% Compare MISOCP vs GA and SA. shape35 seems to be a challenging puzzle to
-% all methods.
-NROUNDS = 3;
-
-% do saved folder names have the "_iter_x" suffix ?
-flag_no_iter_str = false;
-
+% Analyse FT results of ODS206 benchmark1 : single-run, seed not recorded.
+% Compare MISOCP vs GA and SA.
 basePath = './';
 inputsPath = fullfile(basePath, 'InputData/');
 
 challengesPath = fullfile(inputsPath, 'Challenges_scale_1.0/polygons/');
 resultsPath_MISOCP = fullfile(inputsPath, 'Results_shape35');
+resultsPath_GASA = resultsPath_MISOCP;
+resultsPath_MISOCP = resultsPath_MISOCP;
 
 analysisPath = fullfile(basePath, 'ResultsAnalysis/');
 saveFiguresFolder = fullfile(analysisPath, 'Figures');
+
+% do saved folder names have the "_iter_x" suffix ?
+flag_no_iter_str = false;
+
+NROUNDS = 3;
+enable_seed_column = 1;
+MY_SEEDS = [1841, 5440, 1518];
 
 if ~exist(saveFiguresFolder, 'dir')
     mkdir(saveFiguresFolder);
@@ -72,7 +66,11 @@ saveTableAsMatPath = fullfile(analysisPath, table_mat_filename);
 %-----------------------------------------------------
 % Flags
 %-----------------------------------------------------
+PLOTS_ENABLED = 0;
+APPLY_FEATURES_ANALYSIS = 0;
+
 SHOW_FINE_TUNING_FIGURES = 1;
+
 APPLY_FINE_TUNING_FROM_SCRATCH = 1;
 
 ONLY_RE_CALCULATE_SCORES = 0;
@@ -80,7 +78,6 @@ if(ONLY_RE_CALCULATE_SCORES)
     APPLY_FINE_TUNING_FROM_SCRATCH = 0;
 end
 
-% Enable the 2-stage FTO (vertex matching followed by patternsearch)
 TRY_VERTEX_MATCHING_FIRST = 1;
 
 % show pre or post fine tuning ?
@@ -102,7 +99,7 @@ weights_ft = [area_err_weight, overlap_penalty, txy_penalty, outside_penalty];
 selectedTag = 'SavedDB*';
 
 % 1. Get folders
-dirPattern = fullfile(resultsPath_MISOCP, selectedTag);
+dirPattern = fullfile(resultsPath_GASA, selectedTag);
 entries = dir(dirPattern);
 folders = entries([entries.isdir]);
 nresults = length(folders);
@@ -123,15 +120,32 @@ seeds = strings(ntable_rows, 1);
 num_options = zeros(ntable_rows,1);
 
 success_misocp = zeros(ntable_rows,1);
+success_ga = zeros(ntable_rows,1);
+success_sa = zeros(ntable_rows,1);
+
 solver_time_misocp = zeros(ntable_rows,1);
+solver_time_ga = zeros(ntable_rows,1);
+solver_time_sa = zeros(ntable_rows,1);
+
 area_outside_misocp = zeros(ntable_rows,1);
+area_outside_ga = zeros(ntable_rows,1);
+area_outside_sa = zeros(ntable_rows,1);
+
 area_covered_misocp = zeros(ntable_rows,1);
+area_covered_ga = zeros(ntable_rows,1);
+area_covered_sa = zeros(ntable_rows,1);
+
 area_uncovered_misocp = zeros(ntable_rows,1);
+area_uncovered_ga = zeros(ntable_rows,1);
+area_uncovered_sa = zeros(ntable_rows,1);
+
 area_overlap_misocp = zeros(ntable_rows,1);
+area_overlap_ga = zeros(ntable_rows,1);
+area_overlap_sa = zeros(ntable_rows,1);
 
 theta_degs = 0:45:(360-0.1);
 
-% --- CONSTANTS FOR VIZ LAYOUT ---
+% --- CONSTANTS FOR PAGING ---
 rows = 2;
 cols = 2;
 plotsPerPage = (rows*cols);
@@ -140,9 +154,13 @@ subplot_idx = 1;
 shift0 = 34;
 xy_shift_true = [-shift0, shift0];
 xy_shift_misocp = [shift0, shift0];
+xy_shift_ga = [-shift0, -shift0];
+xy_shift_sa = [shift0, -shift0];
 
 xy_shifts.true = xy_shift_true;
 xy_shifts.misocp = xy_shift_misocp;
+xy_shifts.ga = xy_shift_ga;
+xy_shifts.sa = xy_shift_sa;
 
 %-----------------------------------------------------
 % Loop all results, alalyze, score , vizualise.
@@ -156,42 +174,53 @@ for i = 1:nresults
     % Load results
     [challenge_name] = extractChallengeName(folders(i).name);
 
-    % Only shaps35 is analyzed here, so skip all the rest.
     % specificPuzzlesList = {'shape52', 'shape34', 'shape61'}; 
-    specificPuzzlesList = {'shape35'}; 
-    if (~ismember(challenge_name, specificPuzzlesList))
-        continue;
-    end
+    % specificPuzzlesList = {'shape35'}; 
+    % if (~ismember(challenge_name, specificPuzzlesList))
+    %     continue;
+    % end
 
     [challengeData] = loadTrueResults(challengesPath, challenge_name);
     
-    % [idx_misocp] = locatePuzzleIndexInList(challenge_name, folders_misocp);
-    idx_misocp = i;
+    [idx_misocp] = locatePuzzleIndexInList(challenge_name, folders_misocp);
+    [idx_gasa] = locatePuzzleIndexInList(challenge_name, folders);
     targetFolderPathMisocp = fullfile(folders_misocp(idx_misocp).folder, folders_misocp(idx_misocp).name);
+    targetFolderPathGaSa = fullfile(folders(idx_gasa).folder, folders(idx_gasa).name);
 
 	[ResPack_MISOCP, SolPack_MISOCP] = loadResultsMISOCP(targetFolderPathMisocp, NROUNDS);
-    matFile = fullfile(targetFolderPathMisocp, ['TImages.mat']);
+    matFile = fullfile(targetFolderPathGaSa, ['TImages.mat']);
 	if isfile(matFile)
 		data = load(matFile);
         TImages = data.TImages;
     end
-    if(isempty(ResPack_MISOCP) || isempty(challengeData) || isempty(challenge_name))
+    matFile = fullfile(targetFolderPathGaSa, ['TBasisDictionary.mat']);
+	if isfile(matFile)
+		data = load(matFile);
+        TBasisDictionary = data.TBasisDictionary;
+        CountsDB = TBasisDictionary('CountsDB');
+    end
+    clear data matFile
+	[ResPack_GA, SolPack_GA] = loadResultsGASA(targetFolderPathGaSa, 'GA', TImages, CountsDB, NROUNDS, flag_no_iter_str);
+	[ResPack_SA, SolPack_SA] = loadResultsGASA(targetFolderPathGaSa, 'SA', TImages, CountsDB, NROUNDS, flag_no_iter_str);
+	
+    if(isempty(ResPack_MISOCP) || isempty(challengeData) || isempty(challenge_name) || ...
+	   isempty(ResPack_GA) || isempty(ResPack_SA))
 	    warning('Skipping empty data results...');
         continue;
     end
     
     % access e.g. polyshapesTrue{iter}{k}
-    [polyshapesTrue, polyshapesMISOCP] = loadAllRoundsData(challengeData, SolPack_MISOCP, xy_shifts, theta_degs, NROUNDS);
+    [polyshapesTrue, polyshapesMISOCP, polyshapesGA, polyshapesSA] = loadAllRoundsData(challengeData, SolPack_MISOCP, SolPack_GA, SolPack_SA, xy_shifts, theta_degs, NROUNDS);
   
     saveMatPath = fullfile(targetFolderPathMisocp, 'TCombinedPolygons.mat');
     if(APPLY_FINE_TUNING_FROM_SCRATCH)
         % access e.g. TCombinedPolygons(iter).combinedPoly_true
-        [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP);
+        [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP, polyshapesGA, polyshapesSA);
         save(saveMatPath, 'TCombinedPolygons');
     else
         loadedData = load(saveMatPath);
         if(ONLY_RE_CALCULATE_SCORES)
-            [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP);
+            [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP, polyshapesGA, polyshapesSA);
             save(saveMatPath, 'TCombinedPolygons');
         else
             TCombinedPolygons = loadedData.TCombinedPolygons;
@@ -201,12 +230,12 @@ for i = 1:nresults
     % Scores before Fine Tuning
     saveMatPath = fullfile(targetFolderPathMisocp, 'TScoresPreFineTuning.mat');
     if(APPLY_FINE_TUNING_FROM_SCRATCH)
-        [TScoresPreFineTuning] = calculateTilingScores(polyshapesMISOCP, TCombinedPolygons);
+        [TScoresPreFineTuning] = calculateTilingScores(polyshapesMISOCP, polyshapesGA, polyshapesSA, TCombinedPolygons);
         save(saveMatPath, 'TScoresPreFineTuning');        
     else
         loadedData = load(saveMatPath);
         if(ONLY_RE_CALCULATE_SCORES)
-            [TScoresPreFineTuning] = calculateTilingScores(polyshapesMISOCP, TCombinedPolygons);
+            [TScoresPreFineTuning] = calculateTilingScores(polyshapesMISOCP, polyshapesGA, polyshapesSA, TCombinedPolygons);
             save(saveMatPath, 'TScoresPreFineTuning');     
         else
             TScoresPreFineTuning = loadedData.TScoresPreFineTuning;
@@ -232,10 +261,38 @@ for i = 1:nresults
         polyshapesMISOCP_ft = loadedData.polyshapesMISOCP_ft;
     end
 
+    saveMatPath = fullfile(targetFolderPathGaSa, 'polyshapesGA_ft.mat');
+    if(APPLY_FINE_TUNING_FROM_SCRATCH)
+        polyshapesGA_ft = {};
+        for iter = 1:NROUNDS
+            [polyshapesGA_ft_i] = applyTxyFineTuning(polyshapesGA{iter}, TCombinedPolygons(iter).combinedPoly_true, ...
+                maxTranslationNorm, maxTimeSeconds, 'GA', weights_ft, TRY_VERTEX_MATCHING_FIRST);
+            polyshapesGA_ft{iter} = polyshapesGA_ft_i;
+        end
+        save(saveMatPath, 'polyshapesGA_ft');
+    else
+        loadedData = load(saveMatPath);
+        polyshapesGA_ft = loadedData.polyshapesGA_ft;
+    end
+
+    saveMatPath = fullfile(targetFolderPathGaSa, 'polyshapesSA_ft.mat');
+    if(APPLY_FINE_TUNING_FROM_SCRATCH)
+        polyshapesSA_ft = {};
+        for iter = 1:NROUNDS
+            [polyshapesSA_ft_i] = applyTxyFineTuning(polyshapesSA{iter}, TCombinedPolygons(iter).combinedPoly_true, ...
+                maxTranslationNorm, maxTimeSeconds, 'SA', weights_ft, TRY_VERTEX_MATCHING_FIRST);
+            polyshapesSA_ft{iter} = polyshapesSA_ft_i;
+        end
+        save(saveMatPath, 'polyshapesSA_ft');
+    else
+        loadedData = load(saveMatPath);
+        polyshapesSA_ft = loadedData.polyshapesSA_ft;
+    end
+
     % Calculate scores on the fine-tuned tilings.
     saveMatPath = fullfile(targetFolderPathMisocp, 'TCombinedPolygons_ft.mat');
     if(APPLY_FINE_TUNING_FROM_SCRATCH)
-        [TCombinedPolygons_ft] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP_ft);
+        [TCombinedPolygons_ft] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP_ft, polyshapesGA_ft, polyshapesSA_ft);
         save(saveMatPath, 'TCombinedPolygons_ft');
     else
         loadedData = load(saveMatPath);
@@ -244,12 +301,12 @@ for i = 1:nresults
     
     saveMatPath = fullfile(targetFolderPathMisocp, 'TScoresPostFineTuning.mat');
     if(APPLY_FINE_TUNING_FROM_SCRATCH)
-        [TScoresPostFineTuning] = calculateTilingScores(polyshapesMISOCP_ft, TCombinedPolygons_ft);
+        [TScoresPostFineTuning] = calculateTilingScores(polyshapesMISOCP_ft, polyshapesGA_ft, polyshapesSA_ft, TCombinedPolygons_ft);
         save(saveMatPath, 'TScoresPostFineTuning');
     else
         loadedData = load(saveMatPath);
         if(ONLY_RE_CALCULATE_SCORES)
-            [TScoresPostFineTuning] = calculateTilingScores(polyshapesMISOCP_ft, TCombinedPolygons_ft);
+            [TScoresPostFineTuning] = calculateTilingScores(polyshapesMISOCP_ft, polyshapesGA_ft, polyshapesSA_ft, TCombinedPolygons_ft);
             save(saveMatPath, 'TScoresPostFineTuning');
         else
             TScoresPostFineTuning = loadedData.TScoresPostFineTuning;
@@ -281,6 +338,20 @@ for i = 1:nresults
         tk = tk + 1;
     end
 
+    res_tmp = getAvgSolveTimeMins(ResPack_GA);
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        solver_time_ga(tii) = res_tmp.time_per_iter_minutes{tk};
+        tk = tk + 1;
+    end
+
+    res_tmp = getAvgSolveTimeMins(ResPack_SA);
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        solver_time_sa(tii) = res_tmp.time_per_iter_minutes{tk};
+        tk = tk + 1;
+    end
+
     if(SHOW_PRE_FINE_TUNING_TABLE)
         error('not supported - need to handle!');
         TScores = TScoresPreFineTuning;
@@ -296,7 +367,31 @@ for i = 1:nresults
 
     tk = 1;
     for tii = ti:ti+NROUNDS-1
+        area_outside_ga(tii) = TScores.PerIter{tk}.score_OSA_GA;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_outside_sa(tii) = TScores.PerIter{tk}.score_OSA_SA;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
         area_covered_misocp(tii) = TScores.PerIter{tk}.score_CA_MISOCP;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_covered_ga(tii) = TScores.PerIter{tk}.score_CA_GA;
+        tk = tk + 1;
+    end
+    
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_covered_sa(tii) = TScores.PerIter{tk}.score_CA_SA;
         tk = tk + 1;
     end
 
@@ -308,10 +403,34 @@ for i = 1:nresults
 
     tk = 1;
     for tii = ti:ti+NROUNDS-1
+        area_uncovered_ga(tii) = TScores.PerIter{tk}.score_UCA_GA;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_uncovered_sa(tii) = TScores.PerIter{tk}.score_UCA_SA;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
         area_overlap_misocp(tii) = TScores.PerIter{tk}.score_OLA_MISOCP;
         tk = tk + 1;
     end
-        
+    
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_overlap_ga(tii) = TScores.PerIter{tk}.score_OLA_GA;
+        tk = tk + 1;
+    end
+
+    tk = 1;
+    for tii = ti:ti+NROUNDS-1
+        area_overlap_sa(tii) = TScores.PerIter{tk}.score_OLA_SA;
+        tk = tk + 1;
+    end
+    
     %------------------
     THRESH_CA = 783;
     THRESH_OTHER = 1e-1;
@@ -321,28 +440,40 @@ for i = 1:nresults
             && (area_outside_misocp(tii) < THRESH_OTHER) && (area_overlap_misocp(tii) < THRESH_OTHER) ; 
     end
 
+    %------------------
+    for tii = ti:ti+NROUNDS-1
+        success_ga(tii) = (area_covered_ga(tii) >= THRESH_CA) && (area_uncovered_ga(tii) < THRESH_OTHER) ...
+            && (area_outside_ga(tii) < THRESH_OTHER) && (area_overlap_ga(tii) < THRESH_OTHER) ; 
+    end
+
+    %------------------
+    for tii = ti:ti+NROUNDS-1
+        success_sa(tii) = (area_covered_sa(tii) >= THRESH_CA) && (area_uncovered_sa(tii) < THRESH_OTHER) ...
+            && (area_outside_sa(tii) < THRESH_OTHER) && (area_overlap_sa(tii) < THRESH_OTHER) ; 
+    end
+
     if(SHOW_FINE_TUNING_FIGURES || (SHOW_FINE_TUNING_FIGURES && (~SHOW_PRE_FINE_TUNING_TABLE)))
         figData.challenge_name = challenge_name;
         figData.saveFiguresFolder = saveFiguresFolder;
         figData.polyshapesMISOCP = polyshapesMISOCP;
         figData.polyshapesMISOCP_ft = polyshapesMISOCP_ft;
-        figData.polyshapesGA = [];
-        figData.polyshapesGA_ft = [];
-        figData.polyshapesSA = [];
-        figData.polyshapesSA_ft = [];
+        figData.polyshapesGA = polyshapesGA;
+        figData.polyshapesGA_ft = polyshapesGA_ft;
+        figData.polyshapesSA = polyshapesSA;
+        figData.polyshapesSA_ft = polyshapesSA_ft;
         figData.TCombinedPolygons = TCombinedPolygons;
         figData.i = i;
         figData.nrounds = NROUNDS;
         figData.mySeeds = MY_SEEDS;
-   
-        solvers = {'MISOCP'};
-        infos = {'30minsMIPGap0.4', '60mins'};
+
+        solvers = {'MISOCP', 'GA', 'SA'};
+        infos = {'30minsDefParams'};
         plotFineTuningResults(figData, solvers, infos);
     end
 
     % clean for next iterations.
     pause(0.2);
-    % close all;
+    close all;
 
     dbg = 1;
 end % end loop
@@ -353,6 +484,20 @@ validIdx = (names ~= "");
 names = names(validIdx);
 seeds = seeds(validIdx);
 num_options = num_options(validIdx);
+
+success_ga = success_ga(validIdx);
+solver_time_ga = solver_time_ga(validIdx);
+area_outside_ga = area_outside_ga(validIdx);
+area_covered_ga = area_covered_ga(validIdx);
+area_uncovered_ga = area_uncovered_ga(validIdx);
+area_overlap_ga = area_overlap_ga(validIdx);
+
+success_sa = success_sa(validIdx);
+solver_time_sa = solver_time_sa(validIdx);
+area_outside_sa = area_outside_sa(validIdx);
+area_covered_sa = area_covered_sa(validIdx);
+area_uncovered_sa = area_uncovered_sa(validIdx);
+area_overlap_sa = area_overlap_sa(validIdx);
 
 success_misocp = success_misocp(validIdx);
 solver_time_misocp = solver_time_misocp(validIdx);
@@ -369,23 +514,16 @@ formatTimeDiffSuccess = @(time, aC, aUC, aOL, aOS, succ, fmt) arrayfun(@(t, ac, 
     sprintf(['%05.2f [mins], %', fmt, ' [CA], %', fmt, ' [UCA], %', fmt, ' [OLA], %', fmt, ' [OSA], [%-7s]'], t, ac, auc, aol, aos, symbolMap{int32(s) + 1}), ...
     time, aC, aUC,  aOL, aOS, succ, 'UniformOutput', false);
 
+SolverGA = string(formatTimeDiffSuccess(solver_time_ga, area_covered_ga, area_uncovered_ga, area_overlap_ga, area_outside_ga, success_ga, numFormat));
+SolverSA = string(formatTimeDiffSuccess(solver_time_sa, area_covered_sa, area_uncovered_sa, area_overlap_sa, area_outside_sa, success_sa, numFormat));
 SolverMISOCP = string(formatTimeDiffSuccess(solver_time_misocp, area_covered_misocp, area_uncovered_misocp, area_overlap_misocp, area_outside_misocp, success_misocp, numFormat));    
 
-info_tags = names;
-info_tags(1) = "30 mins budget, MIPGap=0.4";
-info_tags(2) = "30 mins budget, MIPGap=0.4";
-info_tags(3) = "30 mins budget, MIPGap=0.4";
-
-info_tags(4) = "60 mins budget";
-info_tags(5) = "60 mins budget";
-info_tags(6) = "60 mins budget";
-
 if(enable_seed_column)
-    resultsTable = table(names, seeds, info_tags, SolverMISOCP, ...
-        'VariableNames', {'Name', 'Seed', 'SpecificInfo', 'SolverMISOCP'});
+    resultsTable = table(names, seeds, num_options, SolverGA, SolverSA, SolverMISOCP, ...
+        'VariableNames', {'Name', 'Seed', 'NumOptions', 'SolverGA', 'SolverSA', 'SolverMISOCP'});
 else
-    resultsTable = table(names, info_tags, SolverMISOCP, ...
-        'VariableNames', {'Name', 'SpecificInfo', 'SolverMISOCP'});
+    resultsTable = table(names, num_options, SolverGA, SolverSA, SolverMISOCP, ...
+        'VariableNames', {'Name', 'NumOptions', 'SolverGA', 'SolverSA', 'SolverMISOCP'});
 end
 
 if(NROUNDS==1) % Dont sort for multi-round
@@ -408,7 +546,7 @@ disp(resultsTable);
 saveTableToFiles(resultsTable, saveTableAsTxtPath, saveTableAsMatPath);
 
 rng(old_rng_state);
-    
+        
 %===========================================================================================================
 % Helper functions
 %===========================================================================================================
@@ -574,7 +712,7 @@ function [res] = getAvgSolveTimeMins(ResPack)
 	res.time_avg_minutes = (acc/nrounds)/60;
 end
 
-function [polyshapesTrue, polyshapesMISOCP] = loadAllRoundsData(challengeData, SolPack_MISOCP, xy_shifts, theta_degs, nrounds)
+function [polyshapesTrue, polyshapesMISOCP, polyshapesGA, polyshapesSA] = loadAllRoundsData(challengeData, SolPack_MISOCP, SolPack_GA, SolPack_SA, xy_shifts, theta_degs, nrounds)
 
     Polygons = challengeData.TilesInfo.FinalPlacement.Polygons;
     true_txy = challengeData.Goal.true_translations;
@@ -584,58 +722,76 @@ function [polyshapesTrue, polyshapesMISOCP] = loadAllRoundsData(challengeData, S
     % Unpack shifts for convenience (assuming they are passed or defined)
     xy_shift_true   = xy_shifts.true;
     xy_shift_misocp = xy_shifts.misocp;
+    xy_shift_ga     = xy_shifts.ga;
+    xy_shift_sa     = xy_shifts.sa;
 
     % INITIALIZATIONS MOVED OUTSIDE THE LOOPPolygons
     polyshapesTrue = cell(1, nrounds);
     polyshapesMISOCP = cell(1, nrounds);
+    polyshapesGA = cell(1, nrounds);
+    polyshapesSA = cell(1, nrounds);
 
     for iter = 1:nrounds
         for k = 1:length(Polygons)
             txy_miscp = SolPack_MISOCP{iter}.found_txy{k} + challengeData.Grid.origin_x0y0 + xy_shift_misocp;
+            txy_ga = SolPack_GA{iter}.found_txy{k} + challengeData.Grid.origin_x0y0 + xy_shift_ga;
+            txy_sa = SolPack_SA{iter}.found_txy{k} + challengeData.Grid.origin_x0y0 + xy_shift_sa;
             txy_true = true_txy{k} + challengeData.Grid.origin_x0y0 + xy_shift_true;
             
             pv = Polygons{k}.OriginalVertices;
             pv_misocp = transformPolygon(pv, txy_miscp(1), txy_miscp(2), theta_degs(SolPack_MISOCP{iter}.found_rots_id(k)), SolPack_MISOCP{iter}.found_flips_id(k));
+            pv_ga = transformPolygon(pv, txy_ga(1), txy_ga(2), theta_degs(SolPack_GA{iter}.found_rots_id(k)), SolPack_GA{iter}.found_flips_id(k));
+            pv_sa = transformPolygon(pv, txy_sa(1), txy_sa(2), theta_degs(SolPack_SA{iter}.found_rots_id(k)), SolPack_SA{iter}.found_flips_id(k));
             pv_true = transformPolygon(pv, txy_true(1), txy_true(2), theta_degs(true_rot_idxs(k)), true_flips(k));
             
             currPoly_true = polyshape(pv_true(:,1), pv_true(:,2));          
             currPoly_misocp = polyshape(pv_misocp(:,1), pv_misocp(:,2));
+            currPoly_ga = polyshape(pv_ga(:,1), pv_ga(:,2));
+            currPoly_sa = polyshape(pv_sa(:,1), pv_sa(:,2));
 
             % Save into the nested cell structure safely
             polyshapesTrue{iter}{k} = translate(currPoly_true, -xy_shift_true);
             polyshapesMISOCP{iter}{k} = translate(currPoly_misocp, -xy_shift_misocp);
+            polyshapesGA{iter}{k} = translate(currPoly_ga, -xy_shift_ga);
+            polyshapesSA{iter}{k} = translate(currPoly_sa, -xy_shift_sa);
         end
     end
 end
 
-function [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP)
+function [TCombinedPolygons] = getCombinedPolygons(polyshapesTrue, polyshapesMISOCP, polyshapesGA, polyshapesSA)
     nrounds = length(polyshapesTrue); 
     % ntiles = length(polyshapesTrue{1});
 
     % Pre-allocate the output struct array for better performance
     TCombinedPolygons(nrounds).combinedPoly_true = polyshape();
     TCombinedPolygons(nrounds).combinedPoly_misocp = polyshape();
+    TCombinedPolygons(nrounds).combinedPoly_ga = polyshape();
+    TCombinedPolygons(nrounds).combinedPoly_sa = polyshape();
 
     for iter = 1:nrounds
         % Extract the cell row for this iteration into temporary arrays 
         % so we can union them all at once (vectorized)
         p_true  = [polyshapesTrue{iter}{:}];
         p_misocp = [polyshapesMISOCP{iter}{:}];
+        p_ga    = [polyshapesGA{iter}{:}];
+        p_sa    = [polyshapesSA{iter}{:}];
 
         % Union all tiles for this round in a single command
         TCombinedPolygons(iter).combinedPoly_true   = union(p_true);
         TCombinedPolygons(iter).combinedPoly_misocp = union(p_misocp);
+        TCombinedPolygons(iter).combinedPoly_ga     = union(p_ga);
+        TCombinedPolygons(iter).combinedPoly_sa     = union(p_sa);       
     end
 end
 
-function [TScores] = calculateTilingScores(polyshapesMISOCP, TCombinedPolygons)
+function [TScores] = calculateTilingScores(polyshapesMISOCP, polyshapesGA, polyshapesSA, TCombinedPolygons)
     nrounds = length(TCombinedPolygons);
     
     % Initialize accumulator variables for averaging
-    outside_misocp = 0;
-    covered_misocp = 0;
-    uncovered_misocp = 0;
-    overlap_misocp = 0;
+    outside_misocp = 0; outside_ga = 0; outside_sa = 0;
+    covered_misocp = 0; covered_ga = 0; covered_sa = 0;
+    uncovered_misocp = 0; uncovered_ga = 0; uncovered_sa = 0;
+    overlap_misocp = 0; overlap_ga = 0; overlap_sa = 0;
     
 	TScores = [];
 	
@@ -643,45 +799,73 @@ function [TScores] = calculateTilingScores(polyshapesMISOCP, TCombinedPolygons)
         % Extract combined polygons for this specific round using struct array syntax ()
         c_true   = TCombinedPolygons(iter).combinedPoly_true;
         c_misocp = TCombinedPolygons(iter).combinedPoly_misocp;
+        c_ga     = TCombinedPolygons(iter).combinedPoly_ga;
+        c_sa     = TCombinedPolygons(iter).combinedPoly_sa;
         
         % Extract individual polyshapes for this round for overlap calculation
         % (Assuming polyshapesMISOCP{iter} holds the tiles for this round)
         p_misocp = polyshapesMISOCP{iter};
+        p_ga     = polyshapesGA{iter};
+        p_sa     = polyshapesSA{iter};
         
         % Scores per round
 		score_OSA_MISOCP = calculateOutsideArea(c_misocp, c_true);
+		score_OSA_GA = calculateOutsideArea(c_ga, c_true);
+		score_OSA_SA = calculateOutsideArea(c_sa, c_true);
 		
         outside_misocp  = outside_misocp + score_OSA_MISOCP;
+        outside_ga      = outside_ga     + score_OSA_GA;
+        outside_sa      = outside_sa     + score_OSA_SA;
         
 		%---
 		
 		score_CA_MISOCP = calculateCoveredArea(c_misocp, c_true);
+		score_CA_GA = calculateCoveredArea(c_ga, c_true);
+		score_CA_SA = calculateCoveredArea(c_sa, c_true);
 		
 		covered_misocp  = covered_misocp + score_CA_MISOCP;
+        covered_ga      = covered_ga     + score_CA_GA;
+        covered_sa      = covered_sa     + score_CA_SA;
         
 		%---
 		
 		score_UCA_MISOCP = calculateUncoveredArea(c_misocp, c_true);
+		score_UCA_GA = calculateUncoveredArea(c_ga, c_true);
+		score_UCA_SA = calculateUncoveredArea(c_sa, c_true);
 		
         uncovered_misocp = uncovered_misocp + score_UCA_MISOCP;
+        uncovered_ga     = uncovered_ga     + score_UCA_GA;
+        uncovered_sa     = uncovered_sa     + score_UCA_SA;
         
 		%---
 		
 		score_OLA_MISOCP = calculatePairwiseOverlapArea(p_misocp);
+		score_OLA_GA = calculatePairwiseOverlapArea(p_ga);
+		score_OLA_SA = calculatePairwiseOverlapArea(p_sa);
 
         overlap_misocp  = overlap_misocp + score_OLA_MISOCP;
+        overlap_ga      = overlap_ga     + score_OLA_GA;
+        overlap_sa      = overlap_sa     + score_OLA_SA;
 		
 		%---
 		
 		TScoresOneIter = struct();
 		
 		TScoresOneIter.score_OSA_MISOCP = score_OSA_MISOCP;
+		TScoresOneIter.score_OSA_GA = score_OSA_GA;
+		TScoresOneIter.score_OSA_SA = score_OSA_SA;
 
 		TScoresOneIter.score_CA_MISOCP = score_CA_MISOCP;
+		TScoresOneIter.score_CA_GA = score_CA_GA;
+		TScoresOneIter.score_CA_SA = score_CA_SA;
 
 		TScoresOneIter.score_UCA_MISOCP = score_UCA_MISOCP;
+		TScoresOneIter.score_UCA_GA = score_UCA_GA;
+		TScoresOneIter.score_UCA_SA = score_UCA_SA;
 
 		TScoresOneIter.score_OLA_MISOCP = score_OLA_MISOCP;
+		TScoresOneIter.score_OLA_GA = score_OLA_GA;
+		TScoresOneIter.score_OLA_SA = score_OLA_SA;
 
 		TScores.PerIter{iter} = TScoresOneIter;
 		
@@ -689,14 +873,24 @@ function [TScores] = calculateTilingScores(polyshapesMISOCP, TCombinedPolygons)
     
     % Compute the average over nrounds and assign to TScores struct   
     TScores.AvgAllIters.area_outside_misocp = outside_misocp / nrounds;
+    TScores.AvgAllIters.area_outside_ga     = outside_ga / nrounds;
+    TScores.AvgAllIters.area_outside_sa     = outside_sa / nrounds;
     
     TScores.AvgAllIters.area_covered_misocp = covered_misocp / nrounds;
+    TScores.AvgAllIters.area_covered_ga     = covered_ga / nrounds;
+    TScores.AvgAllIters.area_covered_sa     = covered_sa / nrounds;
     
     TScores.AvgAllIters.area_uncovered_misocp = uncovered_misocp / nrounds;
+    TScores.AvgAllIters.area_uncovered_ga     = uncovered_ga / nrounds;
+    TScores.AvgAllIters.area_uncovered_sa     = uncovered_sa / nrounds;
     
     TScores.AvgAllIters.area_overlap_misocp = overlap_misocp / nrounds;
+    TScores.AvgAllIters.area_overlap_ga     = overlap_ga / nrounds;
+    TScores.AvgAllIters.area_overlap_sa     = overlap_sa / nrounds;
     
     % TScores.area_total_penalty_misocp = (TScores.area_outside_misocp + TScores.area_uncovered_misocp + TScores.area_overlap_misocp);
+    % TScores.area_total_penalty_ga     = (TScores.area_outside_ga + TScores.area_uncovered_ga + TScores.area_overlap_ga);
+    % TScores.area_total_penalty_sa     = (TScores.area_outside_sa + TScores.area_uncovered_sa + TScores.area_overlap_sa);
 end
 
 function [area_outside] = calculateOutsideArea(G, Gref)
@@ -755,17 +949,17 @@ function [ResPacks, SolPacks] = loadResultsMISOCP(resultPuth, nrounds)
     end
 end
 
-function [ResPacks, SolPacks] = loadResultsGASA(resultPuth, solver_type, TImages, CountsDB, nrounds, flag_no_iter_str)
+function [ResPacks, SolPacks] = loadResultsGASA(resultPuth, solver_type, TImages, CountsDB, nrounds, flag_no_rounds)
 	
 if nargin < 6
-    flag_no_iter_str = 1;
+    flag_no_rounds = 1;
 end
 
     ResPacks = {};
 	SolPacks = {};
 	
 	for iter = 1:nrounds
-        if flag_no_iter_str
+        if flag_no_rounds
             iter_str = '';
         else
 		    iter_str = ['_iter_',num2str(iter)];
