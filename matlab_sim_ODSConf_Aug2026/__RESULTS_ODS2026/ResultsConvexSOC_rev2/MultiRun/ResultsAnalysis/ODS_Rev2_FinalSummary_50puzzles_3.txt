@@ -1,0 +1,5 @@
+         Solver         Success_0_Runs    Success_Only_1_Runs    Success_Only_2_Runs    Success_All_3_Runs    LessThan_5min    Between_5_10min    Between_10_15min    Between_15_30min    GreaterThan_30min
+    ________________    ______________    ___________________    ___________________    __________________    _____________    _______________    ________________    ________________    _________________
+    {'SolverGA'    }      "38 / 50"            "10 / 50"              "2 / 50"              "0 / 50"                0                 0                  0                   29                  21        
+    {'SolverSA'    }      "44 / 50"            "3 / 50"               "0 / 50"              "3 / 50"               14                 4                  2                    2                  28        
+    {'SolverMISOCP'}      "0 / 50"             "0 / 50"               "0 / 50"              "50 / 50"              40                 4                  3                    3                   0        
