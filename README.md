@@ -1,6 +1,10 @@
 # A Mixed-Integer Optimization Approach for Finite 2D Tiling Problems
 
-This repository contains the MATLAB source code, benchmark datasets, and experimental results for the paper: **"A Mixed-Integer Optimization Approach for Tangram Puzzles"** by Yossi Daniel and Hillel Kugler.
+[![arXiv](https://img.shields.io/badge/arXiv-2612.06175-b31b1b.svg)](https://arxiv.org/abs/2612.06175)
+
+This repository contains the MATLAB source code, benchmark datasets, and experimental results for the paper: 
+> **"A Mixed-Integer Optimization Approach for Finite 2D Tiling Problems"** by Yossi Daniel and Hillel Kugler.  
+> *arXiv:2612.06175 [cs.AI]* | [Read the Paper on arXiv](https://arxiv.org/abs/2612.06175)
 
 ## Abstract
 Two-dimensional (2D) polygonal tiling presents challenging optimization tasks due to the combinatorial explosion of valid arrangements. We introduce a mixed-integer second-order cone programming (MI-SOCP) framework that maps the continuous search space to a discrete lattice grid, producing initial approximate solutions with grid-restricted translations. A final fine-tuning optimization (FTO) stage then refines these discrete translations into continuous coordinates. To ensure computational tractability over large variable spaces, an efficient geometric preprocessing pipeline prunes symmetric and redundant topological states prior to optimization. Experiments on benchmark Tangram puzzles demonstrate that this approach efficiently yields high-quality approximate solutions, which are subsequently refined into continuous-coordinate configurations that satisfy a strict numerical geometric criterion.
